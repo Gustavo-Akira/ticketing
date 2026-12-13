@@ -138,15 +138,33 @@ class SeatApiTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"AVAILABLE", "SALES_CLOSED", "FINISHED", "CANCELLED"})
-    void nonDraftRejectsEachLocationChangeAtomicallyButAllowsPriceAndCurrency(String eventStatus) throws Exception {
+    void nonDraftRejectsEachLocationChangeAtomicallyButAllowsPrice(String eventStatus) throws Exception {
         jdbc.update("update events set status = ? where id = ?", eventStatus, eventId);
         var before = jdbc.queryForMap("select * from seats where id = ?", seatId);
-        for (String body : new String[]{BODY.replace("Floor", "Balcony"), BODY.replace("\"A\"", "\"B\""), BODY.replace("\"1\"", "\"2\"")}) {
+        String sameCurrencyBody = BODY.replace("USD", "BRL");
+        for (String body : new String[]{sameCurrencyBody.replace("Floor", "Balcony"), sameCurrencyBody.replace("\"A\"", "\"B\""), sameCurrencyBody.replace("\"1\"", "\"2\"")}) {
             update(body, 409);
             assertThat(jdbc.queryForMap("select * from seats where id = ?", seatId)).isEqualTo(before);
         }
-        update(BODY, 200);
-        assertThat(jdbc.queryForObject("select currency from seats where id = ?", String.class, seatId)).isEqualTo("USD");
+        update(sameCurrencyBody, 200);
+        assertThat(jdbc.queryForObject("select currency from seats where id = ?", String.class, seatId)).isEqualTo("BRL");
+        assertThat(jdbc.queryForObject("select price from seats where id = ?", BigDecimal.class, seatId)).isEqualByComparingTo("150.50");
+        assertThat(jdbc.queryForObject("select version from seats where id = ?", Long.class, seatId)).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"AVAILABLE", "SALES_CLOSED", "FINISHED", "CANCELLED"})
+    void nonDraftCurrencyChangeReturns409WithoutWriting(String eventStatus) throws Exception {
+        jdbc.update("update events set status = ? where id = ?", eventStatus, eventId);
+        var before = jdbc.queryForMap("select * from seats where id = ?", seatId);
+
+        mvc.perform(put(path()).with(organizer()).contentType(MediaType.APPLICATION_JSON).content(BODY))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.detail").value("Seat section, row, number and currency can only change while the event is DRAFT"));
+
+        assertThat(jdbc.queryForMap("select * from seats where id = ?", seatId)).isEqualTo(before);
     }
 
     @Test
