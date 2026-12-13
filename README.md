@@ -200,9 +200,9 @@ O PUT exige todos os campos abaixo:
 }
 ```
 
-Setor, fila e número só podem mudar quando o evento está em `DRAFT`.
-Nos demais estados, envie a localização atual para atualizar preço e moeda.
-Uma tentativa de mudar a localização retorna `409`, sem salvar nenhum campo.
+Setor, fila, número e moeda só podem mudar quando o evento está em `DRAFT`.
+Nos demais estados, envie a localização e a moeda atuais para atualizar o preço.
+Uma tentativa de mudar a localização ou a moeda retorna `409`, sem salvar nenhum campo.
 Localização duplicada no mesmo evento ou conflito de atualização concorrente
 também retornam `409`. ID, vínculo com evento e status do assento são preservados.
 A resposta contém `id`, `eventId`, `section`, `row`, `number`, `price`,

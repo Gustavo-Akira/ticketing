@@ -29,7 +29,7 @@ public class Seat {
         Fields.required(eventStatus, "eventStatus");
         if (eventStatus != EventStatus.DRAFT
                 && (!section.equals(details.section()) || !row.equals(details.row())
-                || !number.equals(details.number()))) {
+                || !number.equals(details.number()) || !currency.equals(details.currency()))) {
             throw new SeatLocationChangeException();
         }
         applyDetails(details);

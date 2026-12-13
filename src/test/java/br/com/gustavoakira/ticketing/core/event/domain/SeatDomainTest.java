@@ -4,12 +4,53 @@ import java.math.BigDecimal;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import static org.assertj.core.api.Assertions.*;
 
 class SeatDomainTest {
     private static final UUID EVENT = UUID.randomUUID();
+
+    @Test
+    void draftAllowsCurrencyChange() {
+        var seat = new Seat(EVENT, "Floor", "A", "15", new BigDecimal("120.50"), "BRL");
+
+        seat.updateDetails(new SeatDetails("Floor", "A", "15", new BigDecimal("150.00"), "USD"), EventStatus.DRAFT);
+
+        assertThat(seat.getCurrency()).isEqualTo("USD");
+        assertThat(seat.getPrice()).isEqualByComparingTo("150.00");
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = EventStatus.class, names = "DRAFT", mode = EnumSource.Mode.EXCLUDE)
+    void nonDraftRejectsCurrencyChangeWithoutMutatingSeat(EventStatus status) {
+        var id = UUID.randomUUID();
+        var seat = Seat.restore(id, EVENT, "Floor", "A", "15", new BigDecimal("120.50"),
+                "BRL", SeatStatus.RESERVED, 3L);
+
+        assertThatThrownBy(() -> seat.updateDetails(
+                new SeatDetails("Floor", "A", "15", new BigDecimal("150.00"), "USD"), status))
+                .isInstanceOf(SeatLocationChangeException.class);
+
+        assertThat(seat).usingRecursiveComparison().isEqualTo(Seat.restore(id, EVENT, "Floor", "A", "15",
+                new BigDecimal("120.50"), "BRL", SeatStatus.RESERVED, 3L));
+    }
+
+    @ParameterizedTest
+    @EnumSource(EventStatus.class)
+    void unchangedCurrencyAllowsPriceUpdateAndNoOp(EventStatus status) {
+        var id = UUID.randomUUID();
+        var seat = Seat.restore(id, EVENT, "Floor", "A", "15", new BigDecimal("120.50"),
+                "BRL", SeatStatus.RESERVED, 3L);
+        var details = new SeatDetails("Floor", "A", "15", new BigDecimal("150.00"), "BRL");
+
+        seat.updateDetails(details, status);
+        seat.updateDetails(details, status);
+
+        assertThat(seat).usingRecursiveComparison().isEqualTo(Seat.restore(id, EVENT, "Floor", "A", "15",
+                new BigDecimal("150.00"), "BRL", SeatStatus.RESERVED, 3L));
+    }
 
     @Test
     void newSeatIsAvailableAndPreservesItsLocationAndPrice() {
