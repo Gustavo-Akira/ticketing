@@ -106,6 +106,31 @@ class ReservationIntegrationTest {
         assertNoReservation();
     }
 
+    @Test
+    void missingSeatReturns409WithoutWrites() throws Exception {
+        request(body(eventId, "\"" + firstSeat + "\",\"" + UUID.randomUUID() + "\""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409));
+
+        assertSeat(firstSeat, "AVAILABLE", 0);
+        assertNoReservation();
+    }
+
+    @Test
+    void mixedCurrenciesReturn409WithoutWrites() throws Exception {
+        jdbc.update("update seats set currency = 'USD' where id = ?", secondSeat);
+
+        request(body(eventId, "\"" + firstSeat + "\",\"" + secondSeat + "\""))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.detail").value("A reservation cannot contain seats with different currencies"))
+                .andExpect(content().contentTypeCompatibleWith("application/problem+json"));
+
+        assertSeat(firstSeat, "AVAILABLE", 0);
+        assertSeat(secondSeat, "AVAILABLE", 0);
+        assertNoReservation();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"DRAFT", "SALES_CLOSED", "FINISHED", "CANCELLED"})
     void unavailableEventReturns409WithoutWrites(String state) throws Exception {

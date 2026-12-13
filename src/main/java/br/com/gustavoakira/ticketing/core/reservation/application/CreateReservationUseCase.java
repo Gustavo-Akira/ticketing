@@ -1,7 +1,7 @@
 package br.com.gustavoakira.ticketing.core.reservation.application;
 
-import br.com.gustavoakira.ticketing.core.event.domain.Event;
 import br.com.gustavoakira.ticketing.core.event.domain.EventStatus;
+import br.com.gustavoakira.ticketing.core.event.domain.Seat;
 import br.com.gustavoakira.ticketing.core.event.domain.SeatStatus;
 import br.com.gustavoakira.ticketing.core.event.port.EventRepository;
 import br.com.gustavoakira.ticketing.core.event.port.SeatRepository;
@@ -12,7 +12,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.List;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicReference;
+
 @Service
 public class CreateReservationUseCase {
     private final SeatRepository seatRepository;
@@ -29,13 +31,25 @@ public class CreateReservationUseCase {
         if(eventRepository.findById(reservationCommand.eventId()).orElseThrow(()-> new EventNotFoundException("Event" + reservationCommand.eventId() + " not found")).getStatus() != EventStatus.AVAILABLE){
             throw new EventNotAvailableException("Event "+reservationCommand.eventId()+" is not available");
         }
+        var seats = seatRepository.findAllByIds(reservationCommand.seatIds());
+
+        boolean hasMoreThanOneCurrency = seats.stream().map(Seat::getCurrency).distinct().limit(2).count() > 1;
+        if (hasMoreThanOneCurrency) {
+            throw new EventNotAvailableException(
+                    "A reservation cannot contain seats with different currencies"
+            );
+        }
+        var reservedSeats =seats.stream().map(seat-> new ReservedSeat(seat.getId(), seat.getPrice(), seat.getCurrency())).toList();
+        if(reservationCommand.seatIds().size() != seats.size()){
+            throw new SeatUnavailableException(
+                    "All seats not found"
+            );
+        }
         int modified = seatRepository.updateSeatsStatusWithExpectedStatus(reservationCommand.seatIds(), reservationCommand.eventId(),SeatStatus.RESERVED, SeatStatus.AVAILABLE);
         if(modified != reservationCommand.seatIds().size()){
             throw new SeatUnavailableException("Cannot create reservation one of seats is already taken");
         }
-        List<ReservedSeat> reservedSeats =seatRepository.findAllByIds(reservationCommand.seatIds()).stream().map(
-                seat->new ReservedSeat(seat.getId(),seat.getPrice(), seat.getCurrency())
-        ).toList();
+
         Reservation reservation = new Reservation(reservationCommand.eventId(),reservationCommand.customerId(),reservedSeats, Instant.now());
         return reservationRepository.createReservation(reservation);
     }
