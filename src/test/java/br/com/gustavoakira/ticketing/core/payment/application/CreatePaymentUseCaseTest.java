@@ -2,6 +2,7 @@ package br.com.gustavoakira.ticketing.core.payment.application;
 
 import br.com.gustavoakira.ticketing.core.payment.domain.*;
 import br.com.gustavoakira.ticketing.core.payment.port.PaymentRepository;
+import br.com.gustavoakira.ticketing.core.reservation.application.ReservationInvalidException;
 import br.com.gustavoakira.ticketing.core.reservation.domain.*;
 import br.com.gustavoakira.ticketing.core.reservation.port.ReservationRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,6 +63,24 @@ class CreatePaymentUseCaseTest {
         order.verify(reservations).updateExpectedStatusToNewStatus(command.reservationId(),
                 ReservationStatus.ON_HOLD, ReservationStatus.PAYMENT_PROCESSING);
         order.verify(payments).savePayment(result);
+    }
+
+    @Test
+    void rejectsMixedCurrenciesWithoutChangingReservationOrSavingPayment() {
+        var mixedCurrencyReservation = new Reservation(reservation.getEventId(), reservation.getCustomerId(), List.of(
+                new ReservedSeat(UUID.randomUUID(), new BigDecimal("100.25"), "BRL"),
+                new ReservedSeat(UUID.randomUUID(), new BigDecimal("50.50"), "USD")), Instant.now());
+        var mixedCurrencyCommand = new CreatePaymentCommand(mixedCurrencyReservation.getId(), "checkout", PaymentType.CREDIT);
+        when(reservations.findReservationById(mixedCurrencyReservation.getId()))
+                .thenReturn(Optional.of(mixedCurrencyReservation));
+
+        assertThatThrownBy(() -> useCase.execute(mixedCurrencyCommand))
+                .isInstanceOf(ReservationInvalidException.class)
+                .hasMessage("A reservation cannot contain seats with different currencies");
+
+        assertThat(mixedCurrencyReservation.getStatus()).isEqualTo(ReservationStatus.ON_HOLD);
+        verify(reservations, never()).updateExpectedStatusToNewStatus(any(), any(), any());
+        verify(payments, never()).savePayment(any());
     }
 
     @Test
