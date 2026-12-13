@@ -3,6 +3,7 @@ package br.com.gustavoakira.ticketing.core.payment.application;
 import br.com.gustavoakira.ticketing.core.payment.domain.Payment;
 import br.com.gustavoakira.ticketing.core.payment.domain.ReservationSnapshot;
 import br.com.gustavoakira.ticketing.core.payment.port.PaymentRepository;
+import br.com.gustavoakira.ticketing.core.reservation.application.ReservationInvalidException;
 import br.com.gustavoakira.ticketing.core.reservation.domain.Reservation;
 import br.com.gustavoakira.ticketing.core.reservation.domain.ReservationStatus;
 import br.com.gustavoakira.ticketing.core.reservation.domain.ReservedSeat;
@@ -31,6 +32,12 @@ public class CreatePaymentUseCase {
         }
         Reservation reservation = reservationRepository.findReservationById(createPaymentCommand.reservationId()).orElseThrow(()->new ReservationNotFoundException("Reservation Not Found with id "+ createPaymentCommand.reservationId()));
         BigDecimal price = reservation.getSeats().stream().map(ReservedSeat::getPrice).reduce(BigDecimal::add).orElseThrow();
+        boolean hasMoreThanOneCurrency = reservation.getSeats().stream().map(ReservedSeat::getCurrency).distinct().limit(2).count() > 1;
+        if(hasMoreThanOneCurrency){
+            throw new ReservationInvalidException(
+                    "A reservation cannot contain seats with different currencies"
+            );
+        }
         ReservationSnapshot snapshot = new ReservationSnapshot(reservation.getId(),price,reservation.getCustomerId(),reservation.getSeats().getFirst().getCurrency());
         try {
             reservation.startPayment(Instant.now());
