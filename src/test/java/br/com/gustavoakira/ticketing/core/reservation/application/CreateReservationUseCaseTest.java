@@ -51,9 +51,9 @@ class CreateReservationUseCaseTest {
         when(seats.updateSeatsStatusWithExpectedStatus(seatIds, request.eventId(), SeatStatus.RESERVED, SeatStatus.AVAILABLE))
                 .thenReturn(2);
         var first = Seat.restore(seatIds.getFirst(), request.eventId(), "Floor", "A", "1",
-                new BigDecimal("100.00"), "BRL", SeatStatus.RESERVED, 1L);
+                new BigDecimal("100.00"), "BRL", SeatStatus.AVAILABLE, 0L);
         var second = Seat.restore(seatIds.getLast(), request.eventId(), "Floor", "A", "2",
-                new BigDecimal("150.00"), "USD", SeatStatus.RESERVED, 1L);
+                new BigDecimal("150.00"), "BRL", SeatStatus.AVAILABLE, 0L);
         when(seats.findAllByIds(seatIds)).thenReturn(List.of(second, first));
         var persisted = new Reservation(request.eventId(), request.customerId(),
                 List.of(new ReservedSeat(first.getId(), first.getPrice(), first.getCurrency()),
@@ -66,8 +66,8 @@ class CreateReservationUseCaseTest {
 
         var order = inOrder(eventRepository, seats, reservations);
         order.verify(eventRepository).findById(request.eventId());
-        order.verify(seats).updateSeatsStatusWithExpectedStatus(seatIds, request.eventId(), SeatStatus.RESERVED, SeatStatus.AVAILABLE);
         order.verify(seats).findAllByIds(seatIds);
+        order.verify(seats).updateSeatsStatusWithExpectedStatus(seatIds, request.eventId(), SeatStatus.RESERVED, SeatStatus.AVAILABLE);
         var captured = ArgumentCaptor.forClass(Reservation.class);
         order.verify(reservations).createReservation(captured.capture());
         var created = captured.getValue();
@@ -86,14 +86,67 @@ class CreateReservationUseCaseTest {
     @ValueSource(ints = {0, 1})
     void doesNotSaveReservationWhenAnySeatWasNotAcquired(int acquired) {
         givenEventStatus(EventStatus.AVAILABLE);
+        when(seats.findAllByIds(seatIds)).thenReturn(List.of(
+                availableSeat(seatIds.getFirst(), "1", "BRL"),
+                availableSeat(seatIds.getLast(), "2", "BRL")));
         when(seats.updateSeatsStatusWithExpectedStatus(seatIds, request.eventId(), SeatStatus.RESERVED, SeatStatus.AVAILABLE))
                 .thenReturn(acquired);
 
         assertThatThrownBy(() -> useCase.createReservation(request))
                 .isInstanceOf(SeatUnavailableException.class)
                 .hasMessage("Cannot create reservation one of seats is already taken");
-        verify(seats, never()).findAllByIds(anyList());
         verifyNoInteractions(reservations);
+    }
+
+    @Test
+    void rejectsDifferentCurrenciesBeforeAcquiringSeatsOrSavingReservation() {
+        givenEventStatus(EventStatus.AVAILABLE);
+        when(seats.findAllByIds(seatIds)).thenReturn(List.of(
+                availableSeat(seatIds.getFirst(), "1", "BRL"),
+                availableSeat(seatIds.getLast(), "2", "USD")));
+
+        assertThatThrownBy(() -> useCase.createReservation(request))
+                .isInstanceOf(EventNotAvailableException.class)
+                .hasMessage("A reservation cannot contain seats with different currencies");
+
+        verify(seats, never()).updateSeatsStatusWithExpectedStatus(anyList(), any(), any(), any());
+        verifyNoInteractions(reservations);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void rejectsMissingSeatsBeforeAcquiringSeatsOrSavingReservation(int found) {
+        givenEventStatus(EventStatus.AVAILABLE);
+        var existingSeats = List.of(availableSeat(seatIds.getFirst(), "1", "BRL"));
+        when(seats.findAllByIds(seatIds)).thenReturn(existingSeats.subList(0, found));
+
+        assertThatThrownBy(() -> useCase.createReservation(request))
+                .isInstanceOf(SeatUnavailableException.class)
+                .hasMessage("All seats not found");
+
+        verify(seats, never()).updateSeatsStatusWithExpectedStatus(anyList(), any(), any(), any());
+        verifyNoInteractions(reservations);
+    }
+
+    @Test
+    void acceptsSingleSeatReservation() {
+        givenEventStatus(EventStatus.AVAILABLE);
+        var singleId = List.of(seatIds.getFirst());
+        var singleRequest = new CreateReservationCommand(request.eventId(), request.customerId(), singleId);
+        when(seats.findAllByIds(singleId)).thenReturn(List.of(availableSeat(singleId.getFirst(), "1", "USD")));
+        when(seats.updateSeatsStatusWithExpectedStatus(singleId, request.eventId(), SeatStatus.RESERVED, SeatStatus.AVAILABLE))
+                .thenReturn(1);
+        when(reservations.createReservation(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var result = useCase.createReservation(singleRequest);
+
+        assertThat(result.getSeats()).extracting(ReservedSeat::getId, ReservedSeat::getPrice, ReservedSeat::getCurrency)
+                .containsExactly(tuple(singleId.getFirst(), new BigDecimal("100.00"), "USD"));
+    }
+
+    private Seat availableSeat(UUID id, String number, String currency) {
+        return Seat.restore(id, request.eventId(), "Floor", "A", number,
+                new BigDecimal("100.00"), currency, SeatStatus.AVAILABLE, 0L);
     }
 
     @ParameterizedTest

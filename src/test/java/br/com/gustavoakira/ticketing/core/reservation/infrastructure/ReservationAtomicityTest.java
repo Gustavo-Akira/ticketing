@@ -80,12 +80,28 @@ class ReservationAtomicityTest {
     }
 
     @Test
-    void missingSeatRollsBackExistingSeats() {
+    void missingSeatLeavesExistingSeatsAndReservationsUnchanged() {
         var request = reservation(customerId, List.of(firstSeat, UUID.randomUUID()));
 
-        assertThatThrownBy(() -> createReservation.createReservation(request)).isInstanceOf(SeatUnavailableException.class);
+        assertThatThrownBy(() -> createReservation.createReservation(request))
+                .isInstanceOf(SeatUnavailableException.class)
+                .hasMessage("All seats not found");
 
         assertSeat(firstSeat, "AVAILABLE", 0L);
+        assertNoReservation(request);
+    }
+
+    @Test
+    void mixedCurrenciesLeaveSeatsAndReservationsUnchanged() {
+        jdbc.update("update seats set currency = 'USD' where id = ?", secondSeat);
+        var request = reservation(customerId, List.of(firstSeat, secondSeat));
+
+        assertThatThrownBy(() -> createReservation.createReservation(request))
+                .isInstanceOf(EventNotAvailableException.class)
+                .hasMessage("A reservation cannot contain seats with different currencies");
+
+        assertSeat(firstSeat, "AVAILABLE", 0L);
+        assertSeat(secondSeat, "AVAILABLE", 0L);
         assertNoReservation(request);
     }
 
