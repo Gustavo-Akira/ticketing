@@ -5,6 +5,7 @@ import br.com.gustavoakira.ticketing.core.payment.application.CreatePaymentUseCa
 import br.com.gustavoakira.ticketing.core.payment.domain.Payment;
 import br.com.gustavoakira.ticketing.core.payment.domain.PaymentType;
 import br.com.gustavoakira.ticketing.core.payment.port.PaymentRepository;
+import br.com.gustavoakira.ticketing.core.reservation.application.ReservationInvalidException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -137,8 +138,50 @@ class CreatePaymentIntegrationTest {
         assertReservationStatus("PAYMENT_PROCESSING");
     }
 
+    @Test
+    void anotherActorCannotCreatePaymentForReservation() {
+        var unauthorized = new CreatePaymentCommand(reservationId, "checkout", PaymentType.CREDIT, UUID.randomUUID());
+
+        assertThatThrownBy(() -> createPayment.execute(unauthorized)).isInstanceOf(ReservationInvalidException.class);
+
+        assertPaymentCount(0);
+        assertReservationStatus("ON_HOLD");
+    }
+
+    @Test
+    void anotherActorCannotRetrieveExistingPaymentByRetrying() {
+        createPayment.execute(command("checkout"));
+        var unauthorized = new CreatePaymentCommand(reservationId, "checkout", PaymentType.CREDIT, UUID.randomUUID());
+
+        assertThatThrownBy(() -> createPayment.execute(unauthorized)).isInstanceOf(ReservationInvalidException.class);
+
+        assertPaymentCount(1);
+        assertReservationStatus("PAYMENT_PROCESSING");
+    }
+
+    @Test
+    void missingActorCannotCreatePaymentForReservation() {
+        var unauthorized = new CreatePaymentCommand(reservationId, "checkout", PaymentType.CREDIT, null);
+
+        assertThatThrownBy(() -> createPayment.execute(unauthorized)).isInstanceOf(ReservationInvalidException.class);
+
+        assertPaymentCount(0);
+        assertReservationStatus("ON_HOLD");
+    }
+
+    @Test
+    void missingActorCannotRetrieveExistingPaymentByRetrying() {
+        createPayment.execute(command("checkout"));
+        var unauthorized = new CreatePaymentCommand(reservationId, "checkout", PaymentType.CREDIT, null);
+
+        assertThatThrownBy(() -> createPayment.execute(unauthorized)).isInstanceOf(ReservationInvalidException.class);
+
+        assertPaymentCount(1);
+        assertReservationStatus("PAYMENT_PROCESSING");
+    }
+
     private CreatePaymentCommand command(String key) {
-        return new CreatePaymentCommand(reservationId, key, PaymentType.CREDIT);
+        return new CreatePaymentCommand(reservationId, key, PaymentType.CREDIT, customerId);
     }
 
     private void assertSamePayment(Payment actual, Payment expected) {

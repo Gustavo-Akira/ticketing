@@ -36,7 +36,8 @@ class CreatePaymentUseCaseTest {
         reservation = new Reservation(UUID.randomUUID(), UUID.randomUUID(), List.of(
                 new ReservedSeat(UUID.randomUUID(), new BigDecimal("100.25"), "BRL"),
                 new ReservedSeat(UUID.randomUUID(), new BigDecimal("50.50"), "BRL")), Instant.now());
-        command = new CreatePaymentCommand(reservation.getId(), "checkout", PaymentType.CREDIT);
+        command = new CreatePaymentCommand(reservation.getId(), "checkout", PaymentType.CREDIT,
+                reservation.getCustomerId());
     }
 
     @Test
@@ -70,7 +71,8 @@ class CreatePaymentUseCaseTest {
         var mixedCurrencyReservation = new Reservation(reservation.getEventId(), reservation.getCustomerId(), List.of(
                 new ReservedSeat(UUID.randomUUID(), new BigDecimal("100.25"), "BRL"),
                 new ReservedSeat(UUID.randomUUID(), new BigDecimal("50.50"), "USD")), Instant.now());
-        var mixedCurrencyCommand = new CreatePaymentCommand(mixedCurrencyReservation.getId(), "checkout", PaymentType.CREDIT);
+        var mixedCurrencyCommand = new CreatePaymentCommand(mixedCurrencyReservation.getId(), "checkout", PaymentType.CREDIT,
+                mixedCurrencyReservation.getCustomerId());
         when(reservations.findReservationById(mixedCurrencyReservation.getId()))
                 .thenReturn(Optional.of(mixedCurrencyReservation));
 
@@ -90,6 +92,22 @@ class CreatePaymentUseCaseTest {
                 .thenReturn(Optional.of(existing));
 
         assertThat(useCase.execute(command)).isSameAs(existing);
+        verifyNoInteractions(reservations);
+        verify(payments, never()).savePayment(any());
+    }
+
+    @Test
+    void returnsExistingPaymentToOwnerWithEqualUuidFromAnotherInstance() {
+        var existing = existingPayment();
+        var actorId = UUID.fromString(existing.getReservationSnapshot().getCustomerId().toString());
+        assertThat(actorId).isEqualTo(existing.getReservationSnapshot().getCustomerId())
+                .isNotSameAs(existing.getReservationSnapshot().getCustomerId());
+        var retry = new CreatePaymentCommand(reservation.getId(), "checkout", PaymentType.CREDIT, actorId);
+        when(payments.findPaymentByIdempotencyKeyAndReservationId("checkout", reservation.getId()))
+                .thenReturn(Optional.of(existing));
+
+        assertThat(useCase.execute(retry)).isSameAs(existing);
+
         verifyNoInteractions(reservations);
         verify(payments, never()).savePayment(any());
     }
@@ -163,6 +181,61 @@ class CreatePaymentUseCaseTest {
                 ReservationStatus.ON_HOLD, ReservationStatus.PAYMENT_PROCESSING)).thenReturn(0);
 
         assertThatThrownBy(() -> useCase.execute(command)).isInstanceOf(ReservationNotFoundException.class);
+        verify(payments, never()).savePayment(any());
+    }
+
+    @Test
+    void acceptsOwnerWithEqualUuidFromAnotherInstance() {
+        var actorId = UUID.fromString(reservation.getCustomerId().toString());
+        assertThat(actorId).isEqualTo(reservation.getCustomerId()).isNotSameAs(reservation.getCustomerId());
+        var ownerCommand = new CreatePaymentCommand(reservation.getId(), "checkout", PaymentType.CREDIT, actorId);
+        when(reservations.findReservationById(reservation.getId())).thenReturn(Optional.of(reservation));
+        when(reservations.updateExpectedStatusToNewStatus(reservation.getId(),
+                ReservationStatus.ON_HOLD, ReservationStatus.PAYMENT_PROCESSING)).thenReturn(1);
+        when(payments.savePayment(any(Payment.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        assertThat(useCase.execute(ownerCommand).getReservationSnapshot().getCustomerId()).isEqualTo(actorId);
+    }
+
+    @Test
+    void rejectsAnotherActorWithoutChangingReservationOrSavingPayment() {
+        assertRejectedActor(UUID.randomUUID());
+    }
+
+    @Test
+    void rejectsMissingActorWithoutChangingReservationOrSavingPayment() {
+        assertRejectedActor(null);
+    }
+
+    private void assertRejectedActor(UUID actorId) {
+        var unauthorized = new CreatePaymentCommand(reservation.getId(), "checkout", PaymentType.CREDIT, actorId);
+        when(reservations.findReservationById(reservation.getId())).thenReturn(Optional.of(reservation));
+
+        assertThatThrownBy(() -> useCase.execute(unauthorized)).isInstanceOf(ReservationInvalidException.class);
+
+        assertThat(reservation.getStatus()).isEqualTo(ReservationStatus.ON_HOLD);
+        verify(reservations, never()).updateExpectedStatusToNewStatus(any(), any(), any());
+        verify(payments, never()).savePayment(any());
+    }
+
+    @Test
+    void rejectsAnotherActorEvenWhenPaymentAlreadyExists() {
+        assertRejectedRetry(UUID.randomUUID());
+    }
+
+    @Test
+    void rejectsMissingActorEvenWhenPaymentAlreadyExists() {
+        assertRejectedRetry(null);
+    }
+
+    private void assertRejectedRetry(UUID actorId) {
+        var unauthorized = new CreatePaymentCommand(reservation.getId(), "checkout", PaymentType.CREDIT, actorId);
+        when(payments.findPaymentByIdempotencyKeyAndReservationId("checkout", reservation.getId()))
+                .thenReturn(Optional.of(existingPayment()));
+
+        assertThatThrownBy(() -> useCase.execute(unauthorized)).isInstanceOf(ReservationInvalidException.class);
+
+        verify(reservations, never()).updateExpectedStatusToNewStatus(any(), any(), any());
         verify(payments, never()).savePayment(any());
     }
 
