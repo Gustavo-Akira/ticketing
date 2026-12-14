@@ -27,10 +27,18 @@ public class CreatePaymentUseCase {
     @Transactional(rollbackFor = Exception.class)
     public Payment execute(CreatePaymentCommand createPaymentCommand){
         Optional<Payment> alreadySavedPayment = paymentRepository.findPaymentByIdempotencyKeyAndReservationId(createPaymentCommand.idempotencyKey(),createPaymentCommand.reservationId());
+
         if(alreadySavedPayment.isPresent()){
+            Payment alreadySaved = alreadySavedPayment.get();
+            if(!alreadySaved.getReservationSnapshot().getCustomerId().equals(createPaymentCommand.actorId())){
+                throw new ReservationInvalidException("Customer Id and Actor Id doesn't match");
+            }
             return alreadySavedPayment.get();
         }
         Reservation reservation = reservationRepository.findReservationById(createPaymentCommand.reservationId()).orElseThrow(()->new ReservationNotFoundException("Reservation Not Found with id "+ createPaymentCommand.reservationId()));
+        if(!reservation.getCustomerId().equals(createPaymentCommand.actorId())){
+            throw new ReservationInvalidException("Customer Id and Actor Id doesn't match");
+        }
         BigDecimal price = reservation.getSeats().stream().map(ReservedSeat::getPrice).reduce(BigDecimal::add).orElseThrow();
         boolean hasMoreThanOneCurrency = reservation.getSeats().stream().map(ReservedSeat::getCurrency).distinct().limit(2).count() > 1;
         if(hasMoreThanOneCurrency){
