@@ -27,6 +27,7 @@ public class SecurityConfiguration {
                     .requestMatchers(HttpMethod.PUT, "/events/{id}", "/events/{eventId}/seats/{id}").hasRole("ORGANIZER")
                     .requestMatchers(HttpMethod.PATCH, "/events/{id}/status/available").hasRole("ORGANIZER")
                         .requestMatchers(HttpMethod.POST,"/v1/reservations").hasRole("CUSTOMER")
+                    .requestMatchers(HttpMethod.POST, "/api/v1/payments").hasRole("CUSTOMER")
                     .anyRequest().denyAll())
                 .exceptionHandling(e -> e.authenticationEntryPoint(problems).accessDeniedHandler(problems))
                 .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(converter))
