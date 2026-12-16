@@ -18,6 +18,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.math.BigDecimal;
+import java.sql.SQLException;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -65,6 +66,8 @@ class CreatePaymentIntegrationTest {
                 .containsEntry("idempotency_key", "checkout");
         assertReservationStatus("PAYMENT_PROCESSING");
         assertPaymentCount(1);
+        assertThat(jdbc.queryForObject("select count(*) from payment_outbox where payment_id = ? and status = 'PENDING' and attempts_count = 0", Integer.class, result.getId()))
+                .isEqualTo(1);
     }
 
     @Test
@@ -74,6 +77,8 @@ class CreatePaymentIntegrationTest {
         var retry = createPayment.execute(command("checkout"));
 
         assertSamePayment(retry, original);
+        assertThat(jdbc.queryForObject("select count(*) from payment_outbox where payment_id = ?", Integer.class, original.getId()))
+                .isEqualTo(1);
         assertPaymentCount(1);
         assertReservationStatus("PAYMENT_PROCESSING");
     }
@@ -88,6 +93,28 @@ class CreatePaymentIntegrationTest {
         assertReservationStatus("ON_HOLD");
         assertThat(createPayment.execute(command("valid-retry"))).isNotNull();
         assertPaymentCount(1);
+    }
+
+    @Test
+    void failedOutboxInsertRollsBackPaymentAndReservationTransition() {
+        var outboxCountBefore = jdbc.queryForObject("select count(*) from payment_outbox", Long.class);
+        jdbc.execute("alter table payment_outbox add constraint ck_test_reject_outbox CHECK (false) NOT VALID");
+        try {
+            var failure = catchThrowable(() -> createPayment.execute(command("checkout")));
+
+            assertThat(failure).isInstanceOf(DataIntegrityViolationException.class);
+            var cause = ((DataIntegrityViolationException) failure).getMostSpecificCause();
+            assertThat(cause).isInstanceOf(SQLException.class)
+                    .hasMessageContaining("ck_test_reject_outbox");
+            assertThat(((SQLException) cause).getSQLState()).isEqualTo("23514");
+
+            assertPaymentCount(0);
+            assertThat(jdbc.queryForObject("select count(*) from payment_outbox", Long.class))
+                    .isEqualTo(outboxCountBefore);
+            assertReservationStatus("ON_HOLD");
+        } finally {
+            jdbc.execute("alter table payment_outbox drop constraint ck_test_reject_outbox");
+        }
     }
 
     @Test

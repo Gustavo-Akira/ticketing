@@ -2,6 +2,7 @@ package br.com.gustavoakira.ticketing.core.payment.application;
 
 import br.com.gustavoakira.ticketing.core.payment.domain.*;
 import br.com.gustavoakira.ticketing.core.payment.port.PaymentRepository;
+import br.com.gustavoakira.ticketing.core.payment.port.OutboxRepository;
 import br.com.gustavoakira.ticketing.core.reservation.application.ReservationInvalidException;
 import br.com.gustavoakira.ticketing.core.reservation.domain.*;
 import br.com.gustavoakira.ticketing.core.reservation.port.ReservationRepository;
@@ -25,6 +26,7 @@ import static org.mockito.Mockito.*;
 @ExtendWith(MockitoExtension.class)
 class CreatePaymentUseCaseTest {
     @Mock PaymentRepository payments;
+    @Mock OutboxRepository outbox;
     @Mock ReservationRepository reservations;
     private CreatePaymentUseCase useCase;
     private Reservation reservation;
@@ -32,7 +34,7 @@ class CreatePaymentUseCaseTest {
 
     @BeforeEach
     void setUp() {
-        useCase = new CreatePaymentUseCase(payments, reservations);
+        useCase = new CreatePaymentUseCase(payments, reservations, outbox);
         reservation = new Reservation(UUID.randomUUID(), UUID.randomUUID(), List.of(
                 new ReservedSeat(UUID.randomUUID(), new BigDecimal("100.25"), "BRL"),
                 new ReservedSeat(UUID.randomUUID(), new BigDecimal("50.50"), "BRL")), Instant.now());
@@ -60,10 +62,11 @@ class CreatePaymentUseCaseTest {
         assertThat(result.getReservationSnapshot().getAmount()).isEqualByComparingTo("150.75");
         assertThat(result.getReservationSnapshot().getCurrency()).isEqualTo("BRL");
         assertThat(result.getReservationSnapshot().getCustomerId()).isEqualTo(reservation.getCustomerId());
-        var order = inOrder(reservations, payments);
+        var order = inOrder(reservations, payments, outbox);
         order.verify(reservations).updateExpectedStatusToNewStatus(command.reservationId(),
                 ReservationStatus.ON_HOLD, ReservationStatus.PAYMENT_PROCESSING);
         order.verify(payments).savePayment(result);
+        order.verify(outbox).enqueuePayment(eq(result.getId()), any(Instant.class));
     }
 
     @Test
@@ -92,7 +95,7 @@ class CreatePaymentUseCaseTest {
                 .thenReturn(Optional.of(existing));
 
         assertThat(useCase.execute(command)).isSameAs(existing);
-        verifyNoInteractions(reservations);
+        verifyNoInteractions(reservations, outbox);
         verify(payments, never()).savePayment(any());
     }
 
@@ -172,6 +175,7 @@ class CreatePaymentUseCaseTest {
 
         assertThat(useCase.execute(command)).isSameAs(existing);
         verify(payments, never()).savePayment(any());
+        verifyNoInteractions(outbox);
     }
 
     @Test
