@@ -65,6 +65,8 @@ class CreatePaymentIntegrationTest {
                 .containsEntry("idempotency_key", "checkout");
         assertReservationStatus("PAYMENT_PROCESSING");
         assertPaymentCount(1);
+        assertThat(jdbc.queryForObject("select count(*) from payment_outbox where payment_id = ? and status = 'PENDING' and attempts_count = 0", Integer.class, result.getId()))
+                .isEqualTo(1);
     }
 
     @Test
@@ -74,6 +76,8 @@ class CreatePaymentIntegrationTest {
         var retry = createPayment.execute(command("checkout"));
 
         assertSamePayment(retry, original);
+        assertThat(jdbc.queryForObject("select count(*) from payment_outbox where payment_id = ?", Integer.class, original.getId()))
+                .isEqualTo(1);
         assertPaymentCount(1);
         assertReservationStatus("PAYMENT_PROCESSING");
     }

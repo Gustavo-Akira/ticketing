@@ -2,6 +2,7 @@ package br.com.gustavoakira.ticketing.core.payment.application;
 
 import br.com.gustavoakira.ticketing.core.payment.domain.Payment;
 import br.com.gustavoakira.ticketing.core.payment.domain.ReservationSnapshot;
+import br.com.gustavoakira.ticketing.core.payment.port.OutboxRepository;
 import br.com.gustavoakira.ticketing.core.payment.port.PaymentRepository;
 import br.com.gustavoakira.ticketing.core.reservation.application.ReservationInvalidException;
 import br.com.gustavoakira.ticketing.core.reservation.domain.Reservation;
@@ -19,10 +20,12 @@ import java.util.Optional;
 public class CreatePaymentUseCase {
     private final PaymentRepository paymentRepository;
     private final ReservationRepository reservationRepository;
+    private final OutboxRepository outboxRepository;
 
-    public CreatePaymentUseCase(PaymentRepository paymentRepository, ReservationRepository reservationRepository) {
+    public CreatePaymentUseCase(PaymentRepository paymentRepository, ReservationRepository reservationRepository, OutboxRepository outboxRepository) {
         this.paymentRepository = paymentRepository;
         this.reservationRepository = reservationRepository;
+        this.outboxRepository = outboxRepository;
     }
     @Transactional(rollbackFor = Exception.class)
     public Payment execute(CreatePaymentCommand createPaymentCommand){
@@ -62,6 +65,8 @@ public class CreatePaymentUseCase {
         if(updatedReservation == 0){
             return paymentRepository.findPaymentByIdempotencyKeyAndReservationId(createPaymentCommand.idempotencyKey(), createPaymentCommand.reservationId()).orElseThrow(()->new ReservationNotFoundException("Reservation Not Found with id "+ createPaymentCommand.reservationId()));
         }
-        return paymentRepository.savePayment(payment);
+        Payment savedPayment = paymentRepository.savePayment(payment);
+        outboxRepository.enqueuePayment(savedPayment.getId(),Instant.now());
+        return savedPayment;
     }
 }
