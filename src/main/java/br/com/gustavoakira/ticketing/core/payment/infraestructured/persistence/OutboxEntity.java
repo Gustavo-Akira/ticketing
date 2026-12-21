@@ -24,6 +24,8 @@ public class OutboxEntity {
 
     private Instant createdAt;
 
+    private Instant claimedUntil;
+
     protected OutboxEntity() {}
 
     public OutboxEntity(UUID paymentId, Instant now) {
@@ -66,6 +68,17 @@ public class OutboxEntity {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public void setClaimedUntil(Instant claimedUntil) {
+        if (claimedUntil == null || !claimedUntil.isAfter(Instant.now())) {
+            throw new IllegalArgumentException("claimedUntil must be in the future");
+        }
+        this.claimedUntil = claimedUntil;
+    }
+
+    public Instant getClaimedUntil() {
+        return claimedUntil;
     }
 }
 
