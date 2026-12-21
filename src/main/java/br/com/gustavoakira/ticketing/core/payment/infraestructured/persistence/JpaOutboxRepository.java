@@ -31,6 +31,7 @@ public class JpaOutboxRepository implements OutboxRepository {
         }
         var message = candidate.get();
         message.setClaimedUntil(claimedUntil);
+        message.addAttemptsCount();
         return new ClaimOutboxMessage(message.getId(), message.getPaymentId(), message.getClaimedUntil());
     }
 }

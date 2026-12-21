@@ -71,13 +71,20 @@ class CreatePaymentIntegrationTest {
         assertThat(claim.outboxId()).isEqualTo(oldest);
         assertThat(claim.paymentId()).isEqualTo(paymentId);
         assertThat(claim.claimedUntil()).isEqualTo(deadline);
+        assertThat(attemptsCount(oldest)).isOne();
         assertThat(jdbc.queryForObject("select claimed_until from payment_outbox where id = ?",
                 java.sql.Timestamp.class, oldest).toInstant()).isEqualTo(deadline);
         assertThat(outbox.claimPayment(deadline).outboxId()).isNotEqualTo(oldest);
         assertThat(outbox.claimPayment(deadline)).isNull();
+        assertThat(attemptsCount(oldest)).isOne();
 
         jdbc.update("update payment_outbox set claimed_until = now() - interval '1 second' where id = ?", oldest);
         assertThat(outbox.claimPayment(deadline).outboxId()).isEqualTo(oldest);
+        assertThat(attemptsCount(oldest)).isEqualTo(2);
+    }
+
+    private int attemptsCount(long outboxId) {
+        return jdbc.queryForObject("select attempts_count from payment_outbox where id = ?", Integer.class, outboxId);
     }
 
     @Test
