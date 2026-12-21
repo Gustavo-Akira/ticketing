@@ -21,6 +21,14 @@ class OutboxEntityTest {
     }
 
     @Test
+    void rejectsMissingAndExpiredClaimDeadlines() {
+        var message = new OutboxEntity(UUID.randomUUID(), Instant.now());
+        assertThatIllegalArgumentException().isThrownBy(() -> message.setClaimedUntil(null));
+        assertThatIllegalArgumentException().isThrownBy(() -> message.setClaimedUntil(Instant.EPOCH));
+        assertThat(message.getClaimedUntil()).isNull();
+    }
+
+    @Test
     void requiresPaymentAndOccurrenceTime() {
         assertThatNullPointerException().isThrownBy(() -> new OutboxEntity(null, Instant.now()));
         assertThatNullPointerException().isThrownBy(() -> new OutboxEntity(UUID.randomUUID(), null));

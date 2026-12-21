@@ -4,6 +4,7 @@ import br.com.gustavoakira.ticketing.core.payment.application.CreatePaymentComma
 import br.com.gustavoakira.ticketing.core.payment.application.CreatePaymentUseCase;
 import br.com.gustavoakira.ticketing.core.payment.domain.Payment;
 import br.com.gustavoakira.ticketing.core.payment.domain.PaymentType;
+import br.com.gustavoakira.ticketing.core.payment.port.OutboxRepository;
 import br.com.gustavoakira.ticketing.core.payment.port.PaymentRepository;
 import br.com.gustavoakira.ticketing.core.reservation.application.ReservationInvalidException;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +20,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.math.BigDecimal;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -36,12 +38,14 @@ class CreatePaymentIntegrationTest {
 
     @Autowired CreatePaymentUseCase createPayment;
     @Autowired PaymentRepository payments;
+    @Autowired OutboxRepository outbox;
     @Autowired JdbcTemplate jdbc;
     private UUID reservationId;
     private UUID customerId;
 
     @BeforeEach
     void seed() {
+        jdbc.update("delete from payment_outbox");
         customerId = UUID.randomUUID();
         reservationId = UUID.randomUUID();
         var eventId = UUID.randomUUID();
@@ -52,6 +56,52 @@ class CreatePaymentIntegrationTest {
                 reservationId, eventId, customerId);
         insertSeat(eventId, "1", "100.25");
         insertSeat(eventId, "2", "50.50");
+    }
+
+    @Test
+    void claimsOldestDueMessageOnceUntilItsLeaseExpires() {
+        var paymentId = createPayment.execute(command("checkout")).getId();
+        var deadline = Instant.now().plusSeconds(300).truncatedTo(ChronoUnit.SECONDS);
+        var oldest = jdbc.queryForObject("""
+                insert into payment_outbox(payment_id, next_attempt_at, created_at)
+                values (?, now(), now() - interval '1 hour') returning id
+                """, Long.class, paymentId);
+
+        var claim = outbox.claimPayment(deadline);
+        assertThat(claim.outboxId()).isEqualTo(oldest);
+        assertThat(claim.paymentId()).isEqualTo(paymentId);
+        assertThat(claim.claimedUntil()).isEqualTo(deadline);
+        assertThat(jdbc.queryForObject("select claimed_until from payment_outbox where id = ?",
+                java.sql.Timestamp.class, oldest).toInstant()).isEqualTo(deadline);
+        assertThat(outbox.claimPayment(deadline).outboxId()).isNotEqualTo(oldest);
+        assertThat(outbox.claimPayment(deadline)).isNull();
+
+        jdbc.update("update payment_outbox set claimed_until = now() - interval '1 second' where id = ?", oldest);
+        assertThat(outbox.claimPayment(deadline).outboxId()).isEqualTo(oldest);
+    }
+
+    @Test
+    void skipsSentAndDeferredMessages() {
+        createPayment.execute(command("checkout"));
+        var deadline = Instant.now().plusSeconds(300);
+        jdbc.update("update payment_outbox set next_attempt_at = now() + interval '1 hour'");
+        assertThat(outbox.claimPayment(deadline)).isNull();
+        jdbc.update("update payment_outbox set status = 'SENT', next_attempt_at = now()");
+        assertThat(outbox.claimPayment(deadline)).isNull();
+    }
+
+    @Test
+    void skipsMessageLockedByAnotherWorker() throws SQLException {
+        createPayment.execute(command("checkout"));
+        var deadline = Instant.now().plusSeconds(300);
+        try (var worker = jdbc.getDataSource().getConnection();
+             var statement = worker.createStatement()) {
+            worker.setAutoCommit(false);
+            statement.execute("select id from payment_outbox for update");
+            assertThat(outbox.claimPayment(deadline)).isNull();
+            worker.rollback();
+        }
+        assertThat(outbox.claimPayment(deadline)).isNotNull();
     }
 
     @Test

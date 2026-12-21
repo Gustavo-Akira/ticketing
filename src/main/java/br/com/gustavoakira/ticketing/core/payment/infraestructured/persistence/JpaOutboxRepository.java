@@ -1,7 +1,9 @@
 package br.com.gustavoakira.ticketing.core.payment.infraestructured.persistence;
 
+import br.com.gustavoakira.ticketing.core.payment.application.ClaimOutboxMessage;
 import br.com.gustavoakira.ticketing.core.payment.port.OutboxRepository;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -18,5 +20,17 @@ public class JpaOutboxRepository implements OutboxRepository {
     @Override
     public void enqueuePayment(UUID paymentId, Instant occurredAt) {
         springDataJpaOutboxRepository.save(new OutboxEntity(paymentId, occurredAt));
+    }
+
+    @Override
+    @Transactional
+    public ClaimOutboxMessage claimPayment(Instant claimedUntil) {
+        var candidate = springDataJpaOutboxRepository.lockOldestDuePayment();
+        if (candidate.isEmpty()) {
+            return null;
+        }
+        var message = candidate.get();
+        message.setClaimedUntil(claimedUntil);
+        return new ClaimOutboxMessage(message.getId(), message.getPaymentId(), message.getClaimedUntil());
     }
 }
