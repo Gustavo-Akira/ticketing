@@ -71,6 +71,7 @@ class CreatePaymentIntegrationTest {
         assertThat(claim.outboxId()).isEqualTo(oldest);
         assertThat(claim.paymentId()).isEqualTo(paymentId);
         assertThat(claim.claimedUntil()).isEqualTo(deadline);
+        assertThat(claim.claimVersion()).isOne();
         assertThat(attemptsCount(oldest)).isOne();
         assertThat(jdbc.queryForObject("select claimed_until from payment_outbox where id = ?",
                 java.sql.Timestamp.class, oldest).toInstant()).isEqualTo(deadline);
@@ -79,8 +80,31 @@ class CreatePaymentIntegrationTest {
         assertThat(attemptsCount(oldest)).isOne();
 
         jdbc.update("update payment_outbox set claimed_until = now() - interval '1 second' where id = ?", oldest);
-        assertThat(outbox.claimPayment(deadline).outboxId()).isEqualTo(oldest);
+        var reclaimed = outbox.claimPayment(deadline);
+        assertThat(reclaimed.outboxId()).isEqualTo(oldest);
+        assertThat(reclaimed.claimVersion()).isEqualTo(2);
         assertThat(attemptsCount(oldest)).isEqualTo(2);
+    }
+
+    @Test
+    void onlyCurrentClaimCanMarkMessageSentOnce() {
+        createPayment.execute(command("checkout"));
+        var deadline = Instant.now().plusSeconds(300);
+        var id = jdbc.queryForObject("select id from payment_outbox", Long.class);
+        assertThat(outbox.markSent(id, 0)).isZero();
+
+        var first = outbox.claimPayment(deadline);
+        assertThat(outbox.markSent(id, first.claimVersion() + 1)).isZero();
+        jdbc.update("update payment_outbox set claimed_until = now() - interval '1 second' where id = ?", id);
+        assertThat(outbox.markSent(id, first.claimVersion())).isZero();
+
+        var current = outbox.claimPayment(deadline);
+        assertThat(current.outboxId()).isEqualTo(id);
+        assertThat(outbox.markSent(id, first.claimVersion())).isZero();
+        assertThat(outbox.markSent(id, current.claimVersion())).isOne();
+        assertThat(outbox.markSent(id, current.claimVersion())).isZero();
+        assertThat(jdbc.queryForObject("select status from payment_outbox where id = ?", String.class, id))
+                .isEqualTo("SENT");
     }
 
     private int attemptsCount(long outboxId) {

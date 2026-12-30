@@ -32,6 +32,13 @@ public class JpaOutboxRepository implements OutboxRepository {
         var message = candidate.get();
         message.setClaimedUntil(claimedUntil);
         message.addAttemptsCount();
-        return new ClaimOutboxMessage(message.getId(), message.getPaymentId(), message.getClaimedUntil());
+        message.setClaimVersion(message.getClaimVersion() + 1);
+        return new ClaimOutboxMessage(message.getId(), message.getPaymentId(), message.getClaimedUntil(), message.getClaimVersion());
+    }
+
+    @Override
+    @Transactional
+    public int markSent(Long outboxId, Integer claimVersion) {
+        return springDataJpaOutboxRepository.markAsSent(outboxId, claimVersion);
     }
 }

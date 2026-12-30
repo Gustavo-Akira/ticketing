@@ -11,4 +11,6 @@ public interface OutboxRepository {
 
     /** Claims the oldest available payment or returns null if none are due and unlocked. */
     ClaimOutboxMessage claimPayment(Instant claimedUntil);
+
+    int markSent(Long outboxId, Integer claimVersion);
 }
