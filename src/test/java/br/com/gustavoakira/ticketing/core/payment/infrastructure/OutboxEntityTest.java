@@ -3,6 +3,7 @@ package br.com.gustavoakira.ticketing.core.payment.infrastructure;
 import br.com.gustavoakira.ticketing.core.payment.infraestructured.persistence.*;
 import org.junit.jupiter.api.Test;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -16,6 +17,8 @@ class OutboxEntityTest {
         assertThat(message.getPaymentId()).isEqualTo(id);
         assertThat(message.getStatus()).isEqualTo(OutboxStatus.PENDING);
         assertThat(message.getAttemptsCount()).isZero();
+        assertThat(message.getClaimVersion()).isZero();
+        assertThat(message.getClaimedUntil()).isNull();
         assertThat(message.getCreatedAt()).isEqualTo(now);
         assertThat(message.getNextAttemptAt()).isEqualTo(now);
     }
@@ -47,6 +50,29 @@ class OutboxEntityTest {
         message.changeToSent();
         assertThat(message.getStatus()).isEqualTo(OutboxStatus.SENT);
         assertThat(message.getCreatedAt()).isEqualTo(now);
+    }
+
+    @Test
+    void eachClaimAdvancesTheVersionIndependentlyOfPastAttempts() {
+        var repository = mock(SpringDataJpaOutboxRepository.class);
+        var message = new OutboxEntity(UUID.randomUUID(), Instant.now());
+        message.addAttemptsCount();
+        when(repository.lockOldestDuePayment()).thenReturn(Optional.of(message));
+
+        var claim = new JpaOutboxRepository(repository).claimPayment(Instant.now().plusSeconds(300));
+
+        assertThat(claim.claimVersion()).isOne();
+        assertThat(message.getClaimVersion()).isEqualTo(claim.claimVersion());
+        assertThat(message.getAttemptsCount()).isEqualTo(2);
+    }
+
+    @Test
+    void markSentReturnsTheNumberOfUpdatedRows() {
+        var repository = mock(SpringDataJpaOutboxRepository.class);
+        when(repository.markAsSent(42L, 3)).thenReturn(1, 0);
+        var adapter = new JpaOutboxRepository(repository);
+        assertThat(adapter.markSent(42L, 3)).isOne();
+        assertThat(adapter.markSent(42L, 3)).isZero();
     }
 
     @Test

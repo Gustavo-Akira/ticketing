@@ -1,6 +1,7 @@
 package br.com.gustavoakira.ticketing.core.payment.infraestructured.persistence;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
 import java.util.Optional;
@@ -16,4 +17,14 @@ public interface SpringDataJpaOutboxRepository extends JpaRepository<OutboxEntit
             LIMIT 1 FOR UPDATE SKIP LOCKED
             """, nativeQuery = true)
     Optional<OutboxEntity> lockOldestDuePayment();
+
+    @Query(value = """
+            UPDATE payment_outbox
+            SET status = 'SENT'
+            WHERE id = ?1 AND claim_version = ?2
+              AND status = 'PENDING'
+              AND claimed_until > clock_timestamp()
+            """, nativeQuery = true)
+    @Modifying
+    int markAsSent(Long id, Integer claimVersion);
 }

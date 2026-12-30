@@ -18,6 +18,8 @@ public class OutboxEntity {
     @Enumerated(EnumType.STRING)
     private OutboxStatus status= OutboxStatus.PENDING;
 
+    private Integer claimVersion=0;
+
     private Integer attemptsCount=0;
 
     private Instant nextAttemptAt;
@@ -79,6 +81,14 @@ public class OutboxEntity {
 
     public Instant getClaimedUntil() {
         return claimedUntil;
+    }
+
+    public Integer getClaimVersion() {
+        return claimVersion;
+    }
+
+    public void setClaimVersion(Integer claimVersion) {
+        this.claimVersion = claimVersion;
     }
 }
 
