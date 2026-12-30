@@ -67,6 +67,31 @@ class OutboxEntityTest {
     }
 
     @Test
+    void rescheduleReturnsTheNumberOfUpdatedRowsWithoutAnotherLookup() {
+        var repository = mock(SpringDataJpaOutboxRepository.class);
+        var retryAt = Instant.now().plusSeconds(60);
+        when(repository.reschedule(42L, retryAt, 3)).thenReturn(1, 0);
+        var adapter = new JpaOutboxRepository(repository);
+
+        assertThat(adapter.reschedule(42L, retryAt, 3)).isOne();
+        assertThat(adapter.reschedule(42L, retryAt, 3)).isZero();
+        verify(repository, times(2)).reschedule(42L, retryAt, 3);
+        verifyNoMoreInteractions(repository);
+    }
+
+    @Test
+    void reschedulePropagatesDatabaseFailures() {
+        var repository = mock(SpringDataJpaOutboxRepository.class);
+        var retryAt = Instant.now().plusSeconds(60);
+        var failure = new org.springframework.dao.DataAccessResourceFailureException("Connection lost");
+        when(repository.reschedule(42L, retryAt, 1)).thenThrow(failure);
+        var adapter = new JpaOutboxRepository(repository);
+
+        assertThatThrownBy(() -> adapter.reschedule(42L, retryAt, 1))
+                .isSameAs(failure);
+    }
+
+    @Test
     void markSentReturnsTheNumberOfUpdatedRows() {
         var repository = mock(SpringDataJpaOutboxRepository.class);
         when(repository.markAsSent(42L, 3)).thenReturn(1, 0);

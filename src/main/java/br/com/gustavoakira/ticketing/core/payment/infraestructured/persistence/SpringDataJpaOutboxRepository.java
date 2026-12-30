@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 
+import java.time.Instant;
 import java.util.Optional;
 
 
@@ -27,4 +28,14 @@ public interface SpringDataJpaOutboxRepository extends JpaRepository<OutboxEntit
             """, nativeQuery = true)
     @Modifying
     int markAsSent(Long id, Integer claimVersion);
+
+    @Query(value = """
+            UPDATE payment_outbox
+            SET claimed_until = NULL, next_attempt_at = ?2
+            WHERE id = ?1 AND claim_version = ?3
+              AND status = 'PENDING'
+              AND claimed_until > clock_timestamp()
+            """, nativeQuery = true)
+    @Modifying
+    int reschedule(Long id, Instant nextAttemptAt, Integer claimVersion);
 }

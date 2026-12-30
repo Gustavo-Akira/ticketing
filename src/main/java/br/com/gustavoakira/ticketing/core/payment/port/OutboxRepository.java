@@ -13,4 +13,10 @@ public interface OutboxRepository {
     ClaimOutboxMessage claimPayment(Instant claimedUntil);
 
     int markSent(Long outboxId, Integer claimVersion);
+
+    /**
+     * Returns 1 if rescheduled or 0 if no pending message matches the active claim.
+     * On 0, the worker should stop processing this claim.
+     */
+    int reschedule(Long outboxId, Instant rescheduledAt, Integer claimVersion);
 }
