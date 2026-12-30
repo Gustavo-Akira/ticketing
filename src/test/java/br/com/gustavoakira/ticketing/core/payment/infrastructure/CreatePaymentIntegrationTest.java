@@ -88,6 +88,11 @@ class CreatePaymentIntegrationTest {
     }
 
     @Test
+    void rescheduleReturnsZeroForUnknownMessage() {
+        assertThat(outbox.reschedule(-1L, Instant.now().plusSeconds(60), 1)).isZero();
+    }
+
+    @Test
     void rescheduledMessageCanOnlyBeReclaimedWhenDue() {
         createPayment.execute(command("checkout"));
         var deadline = Instant.now().plusSeconds(300);
@@ -95,7 +100,7 @@ class CreatePaymentIntegrationTest {
         var id = first.outboxId();
         var retryAt = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
 
-        outbox.reschedule(id, retryAt, first.claimVersion());
+        assertThat(outbox.reschedule(id, retryAt, first.claimVersion())).isOne();
 
         var row = jdbc.queryForMap("""
                 select claimed_until, next_attempt_at, status, attempts_count, claim_version
@@ -107,8 +112,7 @@ class CreatePaymentIntegrationTest {
                 .containsEntry("attempts_count", 1)
                 .containsEntry("claim_version", first.claimVersion());
         assertThat(outbox.markSent(id, first.claimVersion())).isZero();
-        assertThatThrownBy(() -> outbox.reschedule(id, deadline, first.claimVersion()))
-                .hasMessageContaining("Claim is no longer active");
+        assertThat(outbox.reschedule(id, deadline, first.claimVersion())).isZero();
         assertThat(outbox.claimPayment(deadline)).isNull();
 
         jdbc.update("update payment_outbox set next_attempt_at = now() where id = ?", id);
@@ -132,8 +136,7 @@ class CreatePaymentIntegrationTest {
         var query = "select next_attempt_at, claimed_until, claim_version, attempts_count, status from payment_outbox where id = ?";
         var before = jdbc.queryForMap(query, id);
 
-        assertThatThrownBy(() -> outbox.reschedule(id, deadline, first.claimVersion()))
-                .hasMessageContaining("Claim is no longer active");
+        assertThat(outbox.reschedule(id, deadline, first.claimVersion())).isZero();
 
         assertThat(jdbc.queryForMap(query, id)).isEqualTo(before);
         assertThat(outbox.markSent(id, current.claimVersion())).isOne();
@@ -159,15 +162,14 @@ class CreatePaymentIntegrationTest {
                 assertThat(row.next()).isTrue();
                 int pid = row.getInt(1);
                 int version = row.getInt(2);
-                var stale = executor.submit(() -> catchThrowable(
-                        () -> outbox.reschedule(id, deadline, first.claimVersion())));
+                var stale = executor.submit(() -> outbox.reschedule(id, deadline, first.claimVersion()));
                 await().atMost(10, TimeUnit.SECONDS).until(() -> jdbc.queryForObject("""
                         select exists (select 1 from pg_stat_activity
                         where ? = any(pg_blocking_pids(pid)))
                         """, Boolean.class, pid));
                 worker.commit();
 
-                assertThat(stale.get(10, TimeUnit.SECONDS)).hasMessageContaining("Claim is no longer active");
+                assertThat(stale.get(10, TimeUnit.SECONDS)).isZero();
                 assertThat(outbox.markSent(id, version)).isOne();
             }
         }
@@ -180,13 +182,11 @@ class CreatePaymentIntegrationTest {
         var first = outbox.claimPayment(deadline);
         var id = first.outboxId();
         jdbc.update("update payment_outbox set claimed_until = now() - interval '1 second' where id = ?", id);
-        assertThatThrownBy(() -> outbox.reschedule(id, deadline, first.claimVersion()))
-                .hasMessageContaining("Claim is no longer active");
+        assertThat(outbox.reschedule(id, deadline, first.claimVersion())).isZero();
 
         var current = outbox.claimPayment(deadline);
         assertThat(outbox.markSent(id, current.claimVersion())).isOne();
-        assertThatThrownBy(() -> outbox.reschedule(id, deadline, current.claimVersion()))
-                .hasMessageContaining("Claim is no longer active");
+        assertThat(outbox.reschedule(id, deadline, current.claimVersion())).isZero();
     }
 
     @Test

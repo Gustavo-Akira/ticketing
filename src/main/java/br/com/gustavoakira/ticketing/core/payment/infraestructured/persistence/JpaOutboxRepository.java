@@ -6,7 +6,6 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
-import java.util.NoSuchElementException;
 import java.util.UUID;
 
 @Repository
@@ -45,12 +44,7 @@ public class JpaOutboxRepository implements OutboxRepository {
 
     @Override
     @Transactional
-    public void reschedule(Long outboxId, Instant rescheduledAt, Integer claimVersion) {
-        if (springDataJpaOutboxRepository.reschedule(outboxId, rescheduledAt, claimVersion) == 0) {
-            if (!springDataJpaOutboxRepository.existsById(outboxId)) {
-                throw new NoSuchElementException("Outbox message not found");
-            }
-            throw new IllegalStateException("Claim is no longer active or version does not match");
-        }
+    public int reschedule(Long outboxId, Instant rescheduledAt, Integer claimVersion) {
+        return springDataJpaOutboxRepository.reschedule(outboxId, rescheduledAt, claimVersion);
     }
 }

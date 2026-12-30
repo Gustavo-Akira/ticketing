@@ -3,7 +3,6 @@ package br.com.gustavoakira.ticketing.core.payment.infrastructure;
 import br.com.gustavoakira.ticketing.core.payment.infraestructured.persistence.*;
 import org.junit.jupiter.api.Test;
 import java.time.Instant;
-import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
@@ -68,40 +67,28 @@ class OutboxEntityTest {
     }
 
     @Test
-    void rescheduleUsesOneConditionalUpdateOnSuccess() {
+    void rescheduleReturnsTheNumberOfUpdatedRowsWithoutAnotherLookup() {
         var repository = mock(SpringDataJpaOutboxRepository.class);
         var retryAt = Instant.now().plusSeconds(60);
-        when(repository.reschedule(42L, retryAt, 3)).thenReturn(1);
+        when(repository.reschedule(42L, retryAt, 3)).thenReturn(1, 0);
+        var adapter = new JpaOutboxRepository(repository);
 
-        new JpaOutboxRepository(repository).reschedule(42L, retryAt, 3);
-
-        verify(repository).reschedule(42L, retryAt, 3);
+        assertThat(adapter.reschedule(42L, retryAt, 3)).isOne();
+        assertThat(adapter.reschedule(42L, retryAt, 3)).isZero();
+        verify(repository, times(2)).reschedule(42L, retryAt, 3);
         verifyNoMoreInteractions(repository);
     }
 
     @Test
-    void rescheduleRejectsAnInactiveOrMismatchedClaim() {
+    void reschedulePropagatesDatabaseFailures() {
         var repository = mock(SpringDataJpaOutboxRepository.class);
         var retryAt = Instant.now().plusSeconds(60);
-        when(repository.reschedule(42L, retryAt, 1)).thenReturn(0);
-        when(repository.existsById(42L)).thenReturn(true);
-        var adapter = new JpaOutboxRepository(repository);
-
-        assertThatIllegalStateException()
-                .isThrownBy(() -> adapter.reschedule(42L, retryAt, 1))
-                .withMessageContaining("Claim is no longer active");
-    }
-
-    @Test
-    void rescheduleRejectsUnknownMessage() {
-        var repository = mock(SpringDataJpaOutboxRepository.class);
-        var retryAt = Instant.now().plusSeconds(60);
-        when(repository.reschedule(42L, retryAt, 1)).thenReturn(0);
-        when(repository.existsById(42L)).thenReturn(false);
+        var failure = new org.springframework.dao.DataAccessResourceFailureException("Connection lost");
+        when(repository.reschedule(42L, retryAt, 1)).thenThrow(failure);
         var adapter = new JpaOutboxRepository(repository);
 
         assertThatThrownBy(() -> adapter.reschedule(42L, retryAt, 1))
-                .isInstanceOf(NoSuchElementException.class);
+                .isSameAs(failure);
     }
 
     @Test
