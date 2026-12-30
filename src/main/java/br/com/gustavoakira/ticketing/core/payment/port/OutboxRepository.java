@@ -13,4 +13,6 @@ public interface OutboxRepository {
     ClaimOutboxMessage claimPayment(Instant claimedUntil);
 
     int markSent(Long outboxId, Integer claimVersion);
+
+    void reschedule(Long outboxId, Instant rescheduledAt);
 }

@@ -87,6 +87,37 @@ class CreatePaymentIntegrationTest {
     }
 
     @Test
+    void rescheduledMessageCanOnlyBeReclaimedWhenDue() {
+        createPayment.execute(command("checkout"));
+        var deadline = Instant.now().plusSeconds(300);
+        var first = outbox.claimPayment(deadline);
+        var id = first.outboxId();
+        var retryAt = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
+
+        outbox.reschedule(id, retryAt);
+
+        var row = jdbc.queryForMap("""
+                select claimed_until, next_attempt_at, status, attempts_count, claim_version
+                from payment_outbox where id = ?
+                """, id);
+        assertThat(row).containsEntry("claimed_until", null)
+                .containsEntry("next_attempt_at", java.sql.Timestamp.from(retryAt))
+                .containsEntry("status", "PENDING")
+                .containsEntry("attempts_count", 1)
+                .containsEntry("claim_version", first.claimVersion());
+        assertThat(outbox.markSent(id, first.claimVersion())).isZero();
+        assertThat(outbox.claimPayment(deadline)).isNull();
+
+        jdbc.update("update payment_outbox set next_attempt_at = now() where id = ?", id);
+        var retry = outbox.claimPayment(deadline);
+        assertThat(retry.outboxId()).isEqualTo(id);
+        assertThat(retry.claimVersion()).isEqualTo(first.claimVersion() + 1);
+        assertThat(attemptsCount(id)).isEqualTo(2);
+        assertThat(outbox.markSent(id, first.claimVersion())).isZero();
+        assertThat(outbox.markSent(id, retry.claimVersion())).isOne();
+    }
+
+    @Test
     void onlyCurrentClaimCanMarkMessageSentOnce() {
         createPayment.execute(command("checkout"));
         var deadline = Instant.now().plusSeconds(300);

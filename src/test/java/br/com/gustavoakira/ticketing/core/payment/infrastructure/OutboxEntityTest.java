@@ -3,6 +3,7 @@ package br.com.gustavoakira.ticketing.core.payment.infrastructure;
 import br.com.gustavoakira.ticketing.core.payment.infraestructured.persistence.*;
 import org.junit.jupiter.api.Test;
 import java.time.Instant;
+import java.util.NoSuchElementException;
 import java.util.Optional;
 import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
@@ -64,6 +65,38 @@ class OutboxEntityTest {
         assertThat(claim.claimVersion()).isOne();
         assertThat(message.getClaimVersion()).isEqualTo(claim.claimVersion());
         assertThat(message.getAttemptsCount()).isEqualTo(2);
+    }
+
+    @Test
+    void rescheduleReleasesClaimWithoutCountingAnotherAttempt() {
+        var repository = mock(SpringDataJpaOutboxRepository.class);
+        var now = Instant.now();
+        var message = new OutboxEntity(UUID.randomUUID(), now);
+        message.setClaimedUntil(now.plusSeconds(300));
+        message.addAttemptsCount();
+        message.setClaimVersion(1);
+        when(repository.findById(42L)).thenReturn(Optional.of(message));
+        var retryAt = now.plusSeconds(60);
+
+        new JpaOutboxRepository(repository).reschedule(42L, retryAt);
+
+        assertThat(message.getClaimedUntil()).isNull();
+        assertThat(message.getNextAttemptAt()).isEqualTo(retryAt);
+        assertThat(message.getStatus()).isEqualTo(OutboxStatus.PENDING);
+        assertThat(message.getAttemptsCount()).isOne();
+        assertThat(message.getClaimVersion()).isOne();
+        assertThat(message.getCreatedAt()).isEqualTo(now);
+    }
+
+    @Test
+    void rescheduleRejectsUnknownMessage() {
+        var repository = mock(SpringDataJpaOutboxRepository.class);
+        when(repository.findById(42L)).thenReturn(Optional.empty());
+        var adapter = new JpaOutboxRepository(repository);
+
+        assertThatThrownBy(() -> adapter.reschedule(42L, Instant.now().plusSeconds(60)))
+                .isInstanceOf(NoSuchElementException.class);
+        verify(repository, never()).save(any());
     }
 
     @Test

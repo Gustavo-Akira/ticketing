@@ -41,4 +41,13 @@ public class JpaOutboxRepository implements OutboxRepository {
     public int markSent(Long outboxId, Integer claimVersion) {
         return springDataJpaOutboxRepository.markAsSent(outboxId, claimVersion);
     }
+
+    @Override
+    @Transactional
+    public void reschedule(Long outboxId, Instant rescheduledAt) {
+        OutboxEntity outbox = springDataJpaOutboxRepository.findById(outboxId).orElseThrow();
+        outbox.setNextAttemptAt(rescheduledAt);
+        outbox.releaseClaimedUntil();
+        springDataJpaOutboxRepository.save(outbox);
+    }
 }
