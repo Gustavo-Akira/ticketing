@@ -6,6 +6,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 @Repository
@@ -44,8 +45,11 @@ public class JpaOutboxRepository implements OutboxRepository {
 
     @Override
     @Transactional
-    public void reschedule(Long outboxId, Instant rescheduledAt) {
+    public void reschedule(Long outboxId, Instant rescheduledAt, Integer claimVersion) {
         OutboxEntity outbox = springDataJpaOutboxRepository.findById(outboxId).orElseThrow();
+        if(!Objects.equals(claimVersion, outbox.getClaimVersion())) {
+            throw new IllegalStateException("Claim version mismatch");
+        }
         outbox.setNextAttemptAt(rescheduledAt);
         outbox.releaseClaimedUntil();
         springDataJpaOutboxRepository.save(outbox);

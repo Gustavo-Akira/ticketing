@@ -14,5 +14,5 @@ public interface OutboxRepository {
 
     int markSent(Long outboxId, Integer claimVersion);
 
-    void reschedule(Long outboxId, Instant rescheduledAt);
+    void reschedule(Long outboxId, Instant rescheduledAt, Integer claimVersion);
 }

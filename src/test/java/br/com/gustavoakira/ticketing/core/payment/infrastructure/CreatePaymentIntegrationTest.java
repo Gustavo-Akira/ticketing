@@ -94,7 +94,7 @@ class CreatePaymentIntegrationTest {
         var id = first.outboxId();
         var retryAt = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
 
-        outbox.reschedule(id, retryAt);
+        outbox.reschedule(id, retryAt, first.claimVersion());
 
         var row = jdbc.queryForMap("""
                 select claimed_until, next_attempt_at, status, attempts_count, claim_version
@@ -115,6 +115,25 @@ class CreatePaymentIntegrationTest {
         assertThat(attemptsCount(id)).isEqualTo(2);
         assertThat(outbox.markSent(id, first.claimVersion())).isZero();
         assertThat(outbox.markSent(id, retry.claimVersion())).isOne();
+    }
+
+    @Test
+    void staleWorkerCannotRescheduleOrReleaseAnotherWorkersClaim() {
+        createPayment.execute(command("checkout"));
+        var deadline = Instant.now().plusSeconds(300);
+        var first = outbox.claimPayment(deadline);
+        var id = first.outboxId();
+        jdbc.update("update payment_outbox set claimed_until = now() - interval '1 second' where id = ?", id);
+        var current = outbox.claimPayment(deadline);
+        assertThat(current.claimVersion()).isGreaterThan(first.claimVersion());
+        var query = "select next_attempt_at, claimed_until, claim_version, attempts_count, status from payment_outbox where id = ?";
+        var before = jdbc.queryForMap(query, id);
+
+        assertThatThrownBy(() -> outbox.reschedule(id, deadline, first.claimVersion()))
+                .hasMessageContaining("Claim version mismatch");
+
+        assertThat(jdbc.queryForMap(query, id)).isEqualTo(before);
+        assertThat(outbox.markSent(id, current.claimVersion())).isOne();
     }
 
     @Test
