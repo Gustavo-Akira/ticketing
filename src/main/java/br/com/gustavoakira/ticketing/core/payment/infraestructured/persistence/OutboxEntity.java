@@ -79,10 +79,6 @@ public class OutboxEntity {
         this.claimedUntil = claimedUntil;
     }
 
-    public void releaseClaimedUntil() {
-        this.claimedUntil = null;
-    }
-
     public Instant getClaimedUntil() {
         return claimedUntil;
     }

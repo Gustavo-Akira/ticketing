@@ -68,56 +68,40 @@ class OutboxEntityTest {
     }
 
     @Test
-    void rescheduleReleasesClaimWithoutCountingAnotherAttempt() {
+    void rescheduleUsesOneConditionalUpdateOnSuccess() {
         var repository = mock(SpringDataJpaOutboxRepository.class);
-        var now = Instant.now();
-        var message = new OutboxEntity(UUID.randomUUID(), now);
-        message.setClaimedUntil(now.plusSeconds(300));
-        message.addAttemptsCount();
-        message.setClaimVersion(1);
-        when(repository.findById(42L)).thenReturn(Optional.of(message));
-        var retryAt = now.plusSeconds(60);
+        var retryAt = Instant.now().plusSeconds(60);
+        when(repository.reschedule(42L, retryAt, 3)).thenReturn(1);
 
-        new JpaOutboxRepository(repository).reschedule(42L, retryAt, message.getClaimVersion());
+        new JpaOutboxRepository(repository).reschedule(42L, retryAt, 3);
 
-        assertThat(message.getClaimedUntil()).isNull();
-        assertThat(message.getNextAttemptAt()).isEqualTo(retryAt);
-        assertThat(message.getStatus()).isEqualTo(OutboxStatus.PENDING);
-        assertThat(message.getAttemptsCount()).isOne();
-        assertThat(message.getClaimVersion()).isOne();
-        assertThat(message.getCreatedAt()).isEqualTo(now);
+        verify(repository).reschedule(42L, retryAt, 3);
+        verifyNoMoreInteractions(repository);
     }
 
     @Test
-    void rescheduleRejectsStaleVersionBeforeChangingTheMessage() {
+    void rescheduleRejectsAnInactiveOrMismatchedClaim() {
         var repository = mock(SpringDataJpaOutboxRepository.class);
-        var now = Instant.now();
-        var deadline = now.plusSeconds(300);
-        var message = new OutboxEntity(UUID.randomUUID(), now);
-        message.setClaimVersion(2);
-        message.setClaimedUntil(deadline);
-        when(repository.findById(42L)).thenReturn(Optional.of(message));
+        var retryAt = Instant.now().plusSeconds(60);
+        when(repository.reschedule(42L, retryAt, 1)).thenReturn(0);
+        when(repository.existsById(42L)).thenReturn(true);
         var adapter = new JpaOutboxRepository(repository);
 
         assertThatIllegalStateException()
-                .isThrownBy(() -> adapter.reschedule(42L, now.plusSeconds(60), 1))
-                .withMessage("Claim version mismatch");
-
-        assertThat(message.getNextAttemptAt()).isEqualTo(now);
-        assertThat(message.getClaimedUntil()).isEqualTo(deadline);
-        assertThat(message.getClaimVersion()).isEqualTo(2);
-        verify(repository, never()).save(any());
+                .isThrownBy(() -> adapter.reschedule(42L, retryAt, 1))
+                .withMessageContaining("Claim is no longer active");
     }
 
     @Test
     void rescheduleRejectsUnknownMessage() {
         var repository = mock(SpringDataJpaOutboxRepository.class);
-        when(repository.findById(42L)).thenReturn(Optional.empty());
+        var retryAt = Instant.now().plusSeconds(60);
+        when(repository.reschedule(42L, retryAt, 1)).thenReturn(0);
+        when(repository.existsById(42L)).thenReturn(false);
         var adapter = new JpaOutboxRepository(repository);
 
-        assertThatThrownBy(() -> adapter.reschedule(42L, Instant.now().plusSeconds(60), 1))
+        assertThatThrownBy(() -> adapter.reschedule(42L, retryAt, 1))
                 .isInstanceOf(NoSuchElementException.class);
-        verify(repository, never()).save(any());
     }
 
     @Test

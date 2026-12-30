@@ -28,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
 
 // No test transaction: observe actual service commits and rollbacks.
 @SpringBootTest
@@ -106,6 +107,8 @@ class CreatePaymentIntegrationTest {
                 .containsEntry("attempts_count", 1)
                 .containsEntry("claim_version", first.claimVersion());
         assertThat(outbox.markSent(id, first.claimVersion())).isZero();
+        assertThatThrownBy(() -> outbox.reschedule(id, deadline, first.claimVersion()))
+                .hasMessageContaining("Claim is no longer active");
         assertThat(outbox.claimPayment(deadline)).isNull();
 
         jdbc.update("update payment_outbox set next_attempt_at = now() where id = ?", id);
@@ -130,10 +133,60 @@ class CreatePaymentIntegrationTest {
         var before = jdbc.queryForMap(query, id);
 
         assertThatThrownBy(() -> outbox.reschedule(id, deadline, first.claimVersion()))
-                .hasMessageContaining("Claim version mismatch");
+                .hasMessageContaining("Claim is no longer active");
 
         assertThat(jdbc.queryForMap(query, id)).isEqualTo(before);
         assertThat(outbox.markSent(id, current.claimVersion())).isOne();
+    }
+
+    @Test
+    void rescheduleRechecksVersionAfterWaitingForAConcurrentClaim() throws Exception {
+        createPayment.execute(command("checkout"));
+        var deadline = Instant.now().plusSeconds(300);
+        var first = outbox.claimPayment(deadline);
+        var id = first.outboxId();
+        // Keep the original lease visible until the competing transaction commits.
+        try (var executor = Executors.newSingleThreadExecutor();
+             var worker = jdbc.getDataSource().getConnection();
+             var update = worker.prepareStatement("""
+                     update payment_outbox set claim_version = claim_version + 1,
+                         attempts_count = attempts_count + 1, claimed_until = now() + interval '5 minutes'
+                     where id = ? returning pg_backend_pid(), claim_version
+                     """)) {
+            worker.setAutoCommit(false);
+            update.setLong(1, id);
+            try (var row = update.executeQuery()) {
+                assertThat(row.next()).isTrue();
+                int pid = row.getInt(1);
+                int version = row.getInt(2);
+                var stale = executor.submit(() -> catchThrowable(
+                        () -> outbox.reschedule(id, deadline, first.claimVersion())));
+                await().atMost(10, TimeUnit.SECONDS).until(() -> jdbc.queryForObject("""
+                        select exists (select 1 from pg_stat_activity
+                        where ? = any(pg_blocking_pids(pid)))
+                        """, Boolean.class, pid));
+                worker.commit();
+
+                assertThat(stale.get(10, TimeUnit.SECONDS)).hasMessageContaining("Claim is no longer active");
+                assertThat(outbox.markSent(id, version)).isOne();
+            }
+        }
+    }
+
+    @Test
+    void rescheduleRejectsExpiredClaimsAndSentMessages() {
+        createPayment.execute(command("checkout"));
+        var deadline = Instant.now().plusSeconds(300);
+        var first = outbox.claimPayment(deadline);
+        var id = first.outboxId();
+        jdbc.update("update payment_outbox set claimed_until = now() - interval '1 second' where id = ?", id);
+        assertThatThrownBy(() -> outbox.reschedule(id, deadline, first.claimVersion()))
+                .hasMessageContaining("Claim is no longer active");
+
+        var current = outbox.claimPayment(deadline);
+        assertThat(outbox.markSent(id, current.claimVersion())).isOne();
+        assertThatThrownBy(() -> outbox.reschedule(id, deadline, current.claimVersion()))
+                .hasMessageContaining("Claim is no longer active");
     }
 
     @Test
