@@ -62,6 +62,7 @@ class OutboxEntityTest {
         var claim = new JpaOutboxRepository(repository).claimPayment(Instant.now().plusSeconds(300));
 
         assertThat(claim.claimVersion()).isOne();
+        assertThat(claim.attemptsCount()).isEqualTo(2);
         assertThat(message.getClaimVersion()).isEqualTo(claim.claimVersion());
         assertThat(message.getAttemptsCount()).isEqualTo(2);
     }
