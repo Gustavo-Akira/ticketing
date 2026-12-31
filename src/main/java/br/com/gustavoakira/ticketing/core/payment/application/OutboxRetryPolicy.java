@@ -4,7 +4,7 @@ import java.time.Instant;
 
 public class OutboxRetryPolicy {
     public Instant getNextAttemptAt(Instant occurredAt, Integer attemptsCount){
-        Long backoff = 5L *attemptsCount;
+        long backoff = 5L *attemptsCount;
         if(backoff > 300){
             backoff = 300L;
         }
