@@ -15,13 +15,16 @@ class OutboxRetryPolicyTest {
             "0, 0",
             "1, 5",
             "2, 10",
-            "3, 15",
-            "59, 295",
-            "60, 300",
-            "61, 300",
+            "3, 20",
+            "4, 40",
+            "5, 80",
+            "6, 160",
+            "7, 300",
+            "8, 300",
+            "65, 300",
             "2147483647, 300"
     })
-    void delaysNextAttemptByFiveSecondsPerAttemptUpToFiveMinutes(int attemptsCount, long expectedDelaySeconds) {
+    void doublesRetryDelayStartingAtFiveSecondsAndCapsItAtFiveMinutes(int attemptsCount, long expectedDelaySeconds) {
         var occurredAt = Instant.parse("2026-12-15T23:59:58.123Z");
 
         var nextAttemptAt = policy.getNextAttemptAt(occurredAt, attemptsCount);
