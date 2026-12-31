@@ -100,6 +100,7 @@ class CreatePaymentIntegrationTest {
         var id = first.outboxId();
         var retryAt = Instant.now().plusSeconds(60).truncatedTo(ChronoUnit.SECONDS);
 
+        assertThat(first.attemptsCount()).isOne();
         assertThat(outbox.reschedule(id, retryAt, first.claimVersion())).isOne();
 
         var row = jdbc.queryForMap("""
@@ -119,7 +120,8 @@ class CreatePaymentIntegrationTest {
         var retry = outbox.claimPayment(deadline);
         assertThat(retry.outboxId()).isEqualTo(id);
         assertThat(retry.claimVersion()).isEqualTo(first.claimVersion() + 1);
-        assertThat(attemptsCount(id)).isEqualTo(2);
+        assertThat(retry.attemptsCount()).isEqualTo(2);
+        assertThat(attemptsCount(id)).isEqualTo(retry.attemptsCount());
         assertThat(outbox.markSent(id, first.claimVersion())).isZero();
         assertThat(outbox.markSent(id, retry.claimVersion())).isOne();
     }

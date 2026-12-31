@@ -33,7 +33,7 @@ public class JpaOutboxRepository implements OutboxRepository {
         message.setClaimedUntil(claimedUntil);
         message.addAttemptsCount();
         message.setClaimVersion(message.getClaimVersion() + 1);
-        return new ClaimOutboxMessage(message.getId(), message.getPaymentId(), message.getClaimedUntil(), message.getClaimVersion());
+        return new ClaimOutboxMessage(message.getId(), message.getPaymentId(), message.getClaimedUntil(), message.getClaimVersion(), message.getAttemptsCount());
     }
 
     @Override
